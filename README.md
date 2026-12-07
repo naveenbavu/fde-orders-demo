@@ -67,7 +67,7 @@ You should see the customers, a totals table and an orders list. Try adding an o
 ### 5. Run the tests
 
 ```bash
-cd server && npm test                          # Node: 4 tests
+cd server && npm test                          # Node: 9 tests
 cd server_py && python -m pytest -q            # Python: 5 tests (venv active)
 ```
 
