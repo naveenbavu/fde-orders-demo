@@ -68,7 +68,7 @@ You should see the customers, a totals table and an orders list. Try adding an o
 
 ```bash
 cd server && npm test                          # Node: 9 tests
-cd server_py && python -m pytest -q            # Python: 21 test cases (venv active)
+cd server_py && python -m pytest -q            # Python: 31 test cases (venv active)
 ```
 
 ### 6. Reset the data
@@ -84,6 +84,37 @@ Stop the API and delete the database file (`server/shop.db` or `server_py/shop_p
 | `Cannot find module 'node:sqlite'` | Node is too old. Upgrade to 24+ |
 | `ModuleNotFoundError: fastapi` | Activate the venv and run `pip install -r requirements.txt` |
 | Port 5173 busy | Vite picks the next port and prints it; use that URL |
+
+## MCP server (let an AI assistant use the database)
+
+`server_py/mcp_server.py` exposes the same database over the [Model Context Protocol](https://modelcontextprotocol.io),
+so Claude can query and add orders by calling tools instead of you building a UI.
+
+| Tool | Type | What it does |
+|---|---|---|
+| `list_customers` | read | customers sorted by name |
+| `get_totals` | read | total and order count per customer (includes zero-order customers) |
+| `list_orders(customer?, limit?)` | read | newest first, limit capped at 100 |
+| `add_order(customer, amount)` | **write** | validates; errors tell the model the valid customer names |
+| `orders://schema` | resource | the table definitions |
+
+Connect it to **Claude Code**:
+```bash
+claude mcp add orders -- /ABSOLUTE/PATH/server_py/.venv/bin/python /ABSOLUTE/PATH/server_py/mcp_server.py
+```
+Or **Claude Desktop** (`claude_desktop_config.json`):
+```json
+{ "mcpServers": { "orders": {
+    "command": "/ABSOLUTE/PATH/server_py/.venv/bin/python",
+    "args": ["/ABSOLUTE/PATH/server_py/mcp_server.py"],
+    "env": { "ORDERS_DB": "/ABSOLUTE/PATH/server_py/shop_py.db" } } } }
+```
+Then ask: *"Which customer has the highest total?"* or *"Add a $40 order for globex."*
+
+Tests: `cd server_py && python -m pytest -q test_mcp.py` (includes a real stdio subprocess round trip).
+Design notes: the write tool validates input, the read tool caps rows, all SQL uses `?` placeholders,
+and only `ToolError` messages are shown to the model (MCP SDK v2 hides other exceptions).
+Uses `mcp` 2.x (`MCPServer`, not the older `FastMCP`).
 
 ## Endpoints
 
