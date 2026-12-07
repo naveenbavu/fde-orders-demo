@@ -126,6 +126,90 @@ all SQL uses `?` placeholders, and both have a real stdio subprocess test. Never
 in a stdio MCP server: stdout is the protocol channel. In the Python SDK v2 only `ToolError` messages reach the model;
 in the TypeScript SDK return `isError: true`.
 
+### How to build an MCP server (walkthrough of this code)
+
+**The idea.** MCP is a standard way for an AI app (Claude Code, Claude Desktop) to use your code. Your program lists
+its *tools*, the AI picks one, your code runs it, and the result goes back to the AI. The AI never touches the
+database directly; it can only do what your tools allow, so the tools are where safety lives.
+
+```
+Claude  --"call get_totals"-->  MCP server (your code)  --SQL-->  database
+        <------ result ------
+```
+
+The AI app starts your server as a subprocess and talks to it over stdin/stdout (**stdio**).
+So a stdio server must never print to stdout: that channel is the protocol. Log to stderr.
+
+**Steps**
+1. Create the server object with a name.
+2. Write a normal function for each action the AI may take.
+3. Register each as a **tool**. The function name, description and typed arguments become the tool's schema.
+4. Start the server on stdio.
+5. Tell the AI app how to launch it (`claude mcp add ...`, above).
+
+**Python (`server_py/mcp_server.py`)**
+```python
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+mcp = MCPServer("orders", instructions="Query and add customer orders.")   # 1. server + what it is for
+
+@mcp.tool()                                                  # 2-3. a function becomes a tool
+def list_orders(customer: str | None = None, limit: int = 20) -> list[dict]:
+    """List recent orders, newest first. Optionally filter by exact customer name. Max 100 rows."""
+    limit = max(1, min(limit, 100))                          # safety: cap what the model can pull
+    ...                                                      # SQL uses "?" placeholders (no injection)
+
+@mcp.tool()
+def add_order(customer: str, amount: float) -> dict:
+    """Create an order for an existing customer (by name). Amount must be greater than 0."""
+    if not amount > 0:
+        raise ToolError("amount must be greater than 0")     # ToolError text reaches the model
+    ...
+    raise ToolError(f"unknown customer '{customer}'. Valid customers: {names}")   # tells it how to retry
+
+@mcp.resource("orders://schema")                             # read-only data, not an action
+def schema() -> str: ...
+
+mcp.run(transport="stdio")                                   # 4. start
+```
+
+**TypeScript (`server/mcp.ts`)**
+```ts
+const server = new McpServer({ name: "orders", version: "1.0.0" });
+
+server.registerTool("add_order",
+  { description: "Create an order for an existing customer (by name). Amount must be greater than 0.",
+    inputSchema: { customer: z.string(), amount: z.number() } },          // zod schema = input validation
+  async ({ customer, amount }) => {
+    if (!(amount > 0)) return { content: [{ type: "text", text: "amount must be greater than 0" }], isError: true };
+    ...
+  });
+
+await server.connect(new StdioServerTransport());
+```
+
+| | Python | TypeScript |
+|---|---|---|
+| Tool description | Docstring | `description` field |
+| Input schema | Type hints | `zod` schema |
+| Report an error | `raise ToolError(...)` | return `isError: true` |
+| Start | `.run(transport="stdio")` | `server.connect(new StdioServerTransport())` |
+
+**What happens on a request** ("Add a $40 order for globex"): Claude reads the tool list, sends
+`{customer: "globex", amount: 40}`, the SDK checks the types, your function validates and runs the SQL, and the
+result goes back to Claude, which answers you.
+
+**Tips**
+- **The description is all the model sees.** Write it for the model: what the tool does and its limits.
+- **Small, specific tools** (`get_totals`) beat one `run_sql` tool that lets the model write any query.
+- **Treat model input as untrusted:** validate, use `?` placeholders, cap sizes.
+- **Be careful with write tools.** Keep them narrow and validated; Claude Code also asks the user first.
+- **Make errors helpful:** say what was wrong and list the valid options so the model can retry.
+- **Test it:** call each tool in memory, plus one test that spawns the real server as a subprocess.
+
+To make your own, copy `mcp_server.py` (or `mcp.ts`) and replace the tools. The server setup stays the same.
+
 ## Endpoints
 
 | Method | Path | Notes |
