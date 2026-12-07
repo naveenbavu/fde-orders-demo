@@ -41,3 +41,52 @@ def test_sql_injection_text_is_just_text(client):
 def test_same_json_shape_as_node_version(client):
     o = client.get("/orders").json()[0]
     assert set(o) == {"id", "customer", "amount", "createdAt"}
+
+
+def test_orders_list_is_newest_first_with_joined_customer(client):
+    client.post("/orders", json={"customerId": 2, "amount": 10})
+    orders = client.get("/orders").json()
+    assert orders[0]["customer"] == "globex" and orders[0]["amount"] == 10
+    ids = [o["id"] for o in orders]
+    assert ids == sorted(ids, reverse=True)
+
+
+def test_new_customer_is_trimmed_and_listed_sorted(client):
+    assert client.post("/customers", json={"name": "  Aardvark  "}).status_code == 201
+    names = [c["name"] for c in client.get("/customers").json()]
+    assert names == ["Aardvark", "acme", "globex", "initech"]
+
+
+@pytest.mark.parametrize("body", [
+    {"customerId": 1.5, "amount": 5},       # id not an integer
+    {"customerId": 1, "amount": 0},         # zero not allowed
+    {"customerId": 1, "amount": "abc"},     # not a number
+    {"customerId": "x", "amount": 5},       # id not a number
+    {"customerId": 1},                      # missing amount
+    {},                                     # empty body
+])
+def test_rejects_bad_order_bodies(client, body):
+    assert client.post("/orders", json=body).status_code == 422
+
+
+def test_numeric_strings_are_accepted_by_pydantic(client):
+    # Difference from the Node version: pydantic coerces "5" to 5.0 (lax mode).
+    # Use StrictInt / StrictFloat in OrderIn if you want Node's strictness.
+    assert client.post("/orders", json={"customerId": "1", "amount": "5"}).status_code == 201
+
+
+def test_delete_with_non_numeric_id_is_422(client):
+    # FastAPI validates the path type itself (Node version returns 404 here).
+    assert client.delete("/orders/abc").status_code == 422
+
+
+def test_file_database_persists_and_is_not_reseeded(tmp_path):
+    path = str(tmp_path / "t.db")
+    db1 = open_db(path)
+    db1.execute("INSERT INTO customers (name) VALUES (?)", ("persisted",))
+    db1.commit()
+    db1.close()
+    db2 = open_db(path)                      # "restart"
+    names = [r["name"] for r in db2.execute("SELECT name FROM customers ORDER BY id")]
+    assert names == ["acme", "globex", "initech", "persisted"]
+    db2.close()
