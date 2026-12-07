@@ -67,7 +67,7 @@ You should see the customers, a totals table and an orders list. Try adding an o
 ### 5. Run the tests
 
 ```bash
-cd server && npm test                          # Node: 9 tests
+cd server && npm test                          # Node: 18 tests (API + MCP)
 cd server_py && python -m pytest -q            # Python: 31 test cases (venv active)
 ```
 
@@ -87,8 +87,9 @@ Stop the API and delete the database file (`server/shop.db` or `server_py/shop_p
 
 ## MCP server (let an AI assistant use the database)
 
-`server_py/mcp_server.py` exposes the same database over the [Model Context Protocol](https://modelcontextprotocol.io),
-so Claude can query and add orders by calling tools instead of you building a UI.
+Both stacks have an MCP server exposing the same database over the
+[Model Context Protocol](https://modelcontextprotocol.io), so Claude can query and add orders by calling tools
+instead of you building a UI. The two servers have identical tools; use whichever matches your stack.
 
 | Tool | Type | What it does |
 |---|---|---|
@@ -98,23 +99,32 @@ so Claude can query and add orders by calling tools instead of you building a UI
 | `add_order(customer, amount)` | **write** | validates; errors tell the model the valid customer names |
 | `orders://schema` | resource | the table definitions |
 
-Connect it to **Claude Code**:
+| | Python | TypeScript |
+|---|---|---|
+| File | `server_py/mcp_server.py` | `server/mcp.ts` |
+| SDK | `mcp` 2.x (`MCPServer`) | `@modelcontextprotocol/sdk` 1.x (`McpServer`) + `zod` |
+| Run | `python mcp_server.py` | `node mcp.ts` (or `npm run mcp`) |
+| Tests | `python -m pytest -q test_mcp.py` | `npm test` (`mcp.test.ts`) |
+
+Connect to **Claude Code** (pick one):
 ```bash
-claude mcp add orders -- /ABSOLUTE/PATH/server_py/.venv/bin/python /ABSOLUTE/PATH/server_py/mcp_server.py
+claude mcp add orders -- /ABS/PATH/server_py/.venv/bin/python /ABS/PATH/server_py/mcp_server.py
+claude mcp add orders-ts -- node /ABS/PATH/server/mcp.ts
 ```
 Or **Claude Desktop** (`claude_desktop_config.json`):
 ```json
 { "mcpServers": { "orders": {
-    "command": "/ABSOLUTE/PATH/server_py/.venv/bin/python",
-    "args": ["/ABSOLUTE/PATH/server_py/mcp_server.py"],
-    "env": { "ORDERS_DB": "/ABSOLUTE/PATH/server_py/shop_py.db" } } } }
+    "command": "/ABS/PATH/server_py/.venv/bin/python",
+    "args": ["/ABS/PATH/server_py/mcp_server.py"],
+    "env": { "ORDERS_DB": "/ABS/PATH/server_py/shop_py.db" } } } }
 ```
+(TypeScript: `"command": "node", "args": ["/ABS/PATH/server/mcp.ts"]`, with `ORDERS_DB` pointing at `shop.db`.)
 Then ask: *"Which customer has the highest total?"* or *"Add a $40 order for globex."*
 
-Tests: `cd server_py && python -m pytest -q test_mcp.py` (includes a real stdio subprocess round trip).
-Design notes: the write tool validates input, the read tool caps rows, all SQL uses `?` placeholders,
-and only `ToolError` messages are shown to the model (MCP SDK v2 hides other exceptions).
-Uses `mcp` 2.x (`MCPServer`, not the older `FastMCP`).
+Design notes: the write tool validates input and returns errors the model can act on, the read tool caps rows,
+all SQL uses `?` placeholders, and both have a real stdio subprocess test. Never `console.log` / `print` to stdout
+in a stdio MCP server: stdout is the protocol channel. In the Python SDK v2 only `ToolError` messages reach the model;
+in the TypeScript SDK return `isError: true`.
 
 ## Endpoints
 
