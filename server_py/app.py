@@ -1,13 +1,13 @@
 import sqlite3
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictFloat, StrictInt, StrictStr, field_validator
 
 from db import open_db
 
 
 class CustomerIn(BaseModel):
-    name: str
+    name: StrictStr
 
     @field_validator("name")
     @classmethod
@@ -19,8 +19,8 @@ class CustomerIn(BaseModel):
 
 
 class OrderIn(BaseModel):
-    customerId: int
-    amount: float = Field(gt=0)
+    customerId: StrictInt                  # no "1" or 1.0: JSON integer only, like the Node version
+    amount: StrictFloat | StrictInt = Field(gt=0)
 
 
 def make_app(db: sqlite3.Connection) -> FastAPI:

@@ -69,10 +69,23 @@ def test_rejects_bad_order_bodies(client, body):
     assert client.post("/orders", json=body).status_code == 422
 
 
-def test_numeric_strings_are_accepted_by_pydantic(client):
-    # Difference from the Node version: pydantic coerces "5" to 5.0 (lax mode).
-    # Use StrictInt / StrictFloat in OrderIn if you want Node's strictness.
-    assert client.post("/orders", json={"customerId": "1", "amount": "5"}).status_code == 201
+@pytest.mark.parametrize("body", [
+    {"customerId": "1", "amount": 5},       # id as string
+    {"customerId": 1, "amount": "5"},       # amount as string
+    {"customerId": 1.0, "amount": 5},       # id as float
+    {"customerId": True, "amount": 5},      # bool is not an integer
+])
+def test_strict_types_like_node_version(client, body):
+    assert client.post("/orders", json=body).status_code == 422
+
+
+def test_integer_and_decimal_amounts_both_work(client):
+    assert client.post("/orders", json={"customerId": 1, "amount": 5}).status_code == 201
+    assert client.post("/orders", json={"customerId": 1, "amount": 5.25}).status_code == 201
+
+
+def test_customer_name_must_be_a_string(client):
+    assert client.post("/customers", json={"name": 123}).status_code == 422
 
 
 def test_delete_with_non_numeric_id_is_422(client):
